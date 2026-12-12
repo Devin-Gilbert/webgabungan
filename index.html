@@ -167,7 +167,7 @@ function render(){
   $('nextBtn').onclick = () => go(SITES[(idx + 1) % SITES.length].id);
 
   // Dibuka sebagai file (tanpa server) -> pakai versi HTML; di server PHP -> pakai file PHP asli
-  const src = (isFile && site.alt) ? site.alt : site.path;
+const src = site.alt || site.path;
   $('newTab').href = src;
   $('frame').src = src;
 }

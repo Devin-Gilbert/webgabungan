@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TTS Generator & Flashcard Suara</title>
+    <!-- Versi tanpa server dari index.php: suara dibuat langsung di browser -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css">
+    <style>
+        body { padding: 20px; max-width: 800px; margin: auto; }
+        .audio-card { background: #18222f; color: #e6edf5; padding: 20px; border-radius: 10px; margin-top: 20px; text-align: center; }
+        .flashcard-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .flashcard-btn { background-color: #2b3a4e; border: 1px solid #4a5d78; text-align: left; font-size: 0.9em; margin: 0; height: 100%; }
+        .flashcard-btn:hover { background-color: #3b4d67; }
+        .ok { color: #5fd4a6; } .warn { color: #ffd37a; } .bad { color: #ff8a91; }
+        @media (max-width: 600px) { .flashcard-grid { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+
+    <main class="container">
+        <h2>🔊 Flashcard & Generator Suara AI (TTS)</h2>
+        <p>Aplikasi web multimedia sederhana untuk mengubah teks menjadi narasi suara.</p>
+
+        <h3>1. Pilih Preset Flashcard</h3>
+        <div class="flashcard-grid" id="cards"></div>
+
+        <hr>
+
+        <h3>2. Atau Masukkan Teks Bebas</h3>
+        <form id="tts_form">
+            <label for="custom_text">Teks yang ingin diubah menjadi suara:</label>
+            <textarea name="custom_text" id="custom_text" rows="3" placeholder="Ketik kalimat di sini..."></textarea>
+            <button type="submit">Generasi Suara 🎤</button>
+        </form>
+
+        <div class="audio-card" id="result" hidden>
+            <p><strong id="msg"></strong></p>
+            <p><i id="spoken"></i></p>
+            <audio id="player" controls referrerpolicy="no-referrer" style="width: 100%; margin-top: 10px;" hidden></audio>
+            <button type="button" id="replay" class="secondary" hidden style="margin-top:10px">▶️ Putar lagi</button>
+        </div>
+    </main>
+
+<script>
+const FLASHCARDS = [
+    "Selamat datang di praktikum Jaringan Cerdas Multimedia berbasis PHP.",
+    "Kecerdasan buatan mampu mengubah teks menjadi suara secara otomatis.",
+    "PHP mengolah data biner audio dan mengirimkannya ke antarmuka web.",
+    "Multimedia interaktif meningkatkan efektivitas proses pembelajaran."
+];
+const LANG = 'id';
+
+const $ = id => document.getElementById(id);
+FLASHCARDS.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'flashcard-btn';
+    b.innerHTML = `📕 <strong>Kartu #${i + 1}:</strong><br>`;
+    b.append(`"${t}"`);
+    b.onclick = () => { $('custom_text').value = t; speak(t); };
+    $('cards').append(b);
+});
+
+$('tts_form').addEventListener('submit', e => { e.preventDefault(); speak($('custom_text').value.trim()); });
+$('replay').onclick = () => speakLocal($('spoken').dataset.text);
+
+function show(cls, text) {
+    $('result').hidden = false;
+    $('msg').className = cls; $('msg').textContent = text;
+}
+
+function speak(text) {
+    speechSynthesis.cancel();
+    $('player').pause(); $('player').hidden = true; $('replay').hidden = true;
+    if (!text) { $('spoken').textContent = ''; show('warn', 'Silakan masukkan teks atau pilih salah satu Flashcard terlebih dahulu.'); return; }
+    $('spoken').textContent = `"${text}"`; $('spoken').dataset.text = text;
+
+    // 1) Coba layanan TTS Google yang sama seperti versi PHP, langsung dari browser
+    const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + LANG + '&q=' + encodeURIComponent(text);
+    const p = $('player');
+    let done = false;
+    const token = speak.token = (speak.token || 0) + 1;
+    const fallback = () => {
+        if (done || token !== speak.token) return;
+        done = true; p.pause(); p.removeAttribute('src'); p.hidden = true; speakLocal(text);
+    };
+    p.onerror = fallback;
+    p.oncanplay = () => { if (done) return; done = true; p.hidden = false; show('ok', 'Audio berhasil disintesis oleh AI!'); };
+    p.src = url;
+    p.play().catch(() => {});
+    setTimeout(fallback, 4000);
+}
+
+// 2) Cadangan: suara bawaan browser (Web Speech API), bekerja tanpa internet
+function speakLocal(text) {
+    if (!('speechSynthesis' in window)) { show('bad', 'Browser ini tidak mendukung sintesis suara.'); return; }
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'id-ID';
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.toLowerCase().startsWith('id'));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+    $('replay').hidden = false;
+    show('ok', v ? 'Audio dibuat dengan suara bawaan browser (' + v.name + ').'
+                 : 'Audio dibuat dengan suara bawaan browser (suara Bahasa Indonesia tidak ditemukan, memakai suara default).');
+}
+speechSynthesis && speechSynthesis.getVoices();
+</script>
+</body>
+</html>

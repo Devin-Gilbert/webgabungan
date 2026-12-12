@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Web Network & Server Scanner</title>
+    <!-- Versi tanpa server dari index.php: pemindaian dilakukan dari browser -->
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-6">
+    <div class="max-w-3xl mx-auto">
+        <h1 class="text-3xl font-bold mb-2 text-indigo-400">AI Network & Server Scanner</h1>
+        <p class="text-slate-400 mb-6">Praktikum Jaringan Cerdas Multimedia: Deteksi Jaringan & Hardware Server Target (versi browser, tanpa server PHP).</p>
+
+        <form id="scan_form" class="bg-slate-800 p-6 rounded-xl shadow-lg mb-6 flex gap-4">
+            <input type="text" id="url" placeholder="Contoh: github.com atau google.com" required
+                   class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-indigo-500">
+            <button type="submit" id="scan_btn" class="bg-indigo-600 hover:bg-indigo-500 px-6 py-2 rounded-lg font-semibold transition disabled:opacity-50">
+                Scan Target
+            </button>
+        </form>
+
+        <div id="error" class="hidden bg-red-500/20 border border-red-500 text-red-300 p-4 rounded-lg mb-6"></div>
+
+        <div id="result" class="hidden bg-slate-800 rounded-xl p-6 shadow-lg space-y-6">
+            <div class="border-b border-slate-700 pb-4">
+                <h2 class="text-xl font-semibold text-emerald-400">Hasil Analisis untuk: <span id="r_domain"></span></h2>
+                <span class="text-xs text-slate-400">IP Server: <span id="r_ip"></span> | Status: <span id="r_status"></span></span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-slate-900 p-4 rounded-lg border border-slate-700">
+                    <span class="text-sm text-slate-400">Latensi Jaringan</span>
+                    <p class="text-2xl font-bold text-indigo-300" id="r_latency"></p>
+                </div>
+                <div class="bg-slate-900 p-4 rounded-lg border border-slate-700">
+                    <span class="text-sm text-slate-400">Kualitas Jaringan (AI)</span>
+                    <p class="text-lg font-bold text-amber-300" id="r_quality"></p>
+                </div>
+                <div class="bg-slate-900 p-4 rounded-lg border border-slate-700">
+                    <span class="text-sm text-slate-400">Skor Kesehatan</span>
+                    <p class="text-2xl font-bold text-emerald-400" id="r_score"></p>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 p-4 rounded-lg border border-slate-700 space-y-2">
+                <h3 class="font-semibold text-indigo-300">Estimasi Server & Hardware (Rule-Based AI):</h3>
+                <p class="text-sm text-slate-300"><strong class="text-white">Jaringan / Penyedia:</strong> <span id="r_server"></span></p>
+                <p class="text-sm text-slate-300"><strong class="text-white">Prediksi Kapasitas Hardware:</strong> <span id="r_hw"></span></p>
+            </div>
+
+            <p class="text-xs text-slate-500">Catatan: browser tidak boleh membaca header <code>Server</code> dan kode HTTP dari website lain (aturan keamanan CORS),
+                jadi versi ini memakai DNS publik Google untuk IP dan waktu koneksi langsung untuk latensi. Versi PHP (<code>index.php</code>) bisa membaca keduanya.</p>
+        </div>
+    </div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// Rentang IP Cloudflare (untuk mendeteksi Edge CDN tanpa header Server)
+const CLOUDFLARE = ['173.245.48.0/20','103.21.244.0/22','103.22.200.0/22','103.31.4.0/22','141.101.64.0/18','108.162.192.0/18',
+    '190.93.240.0/20','188.114.96.0/20','197.234.240.0/22','198.41.128.0/17','162.158.0.0/15','104.16.0.0/13','104.24.0.0/14',
+    '172.64.0.0/13','131.0.72.0/22'];
+const ipNum = ip => ip.split('.').reduce((a, o) => (a * 256) + Number(o), 0);
+function inRange(ip, cidr) {
+    const [base, bits] = cidr.split('/');
+    const size = 2 ** (32 - Number(bits));
+    const start = Math.floor(ipNum(base) / size) * size;
+    const n = ipNum(ip);
+    return n >= start && n < start + size;
+}
+const isIPv4 = s => /^(\d{1,3})(\.\d{1,3}){3}$/.test(s) && s.split('.').every(o => Number(o) <= 255);
+const isPrivate = ip => ['0.0.0.0/8','10.0.0.0/8','127.0.0.0/8','169.254.0.0/16','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10','224.0.0.0/4','240.0.0.0/4']
+    .some(c => inRange(ip, c));
+
+function showError(msg) { $('error').textContent = msg; $('error').classList.remove('hidden'); $('result').classList.add('hidden'); }
+
+async function resolve(domain) {
+    if (isIPv4(domain)) return domain;
+    const res = await fetch('https://dns.google/resolve?type=A&name=' + encodeURIComponent(domain));
+    const data = await res.json();
+    const a = (data.Answer || []).find(r => r.type === 1);
+    return a ? a.data : null;
+}
+
+async function measure(url) {
+    // Ukur waktu sampai server merespons (mode no-cors: isi respons tidak bisa dibaca, tapi waktunya bisa)
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const t0 = performance.now();
+    try {
+        await fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { mode: 'no-cors', cache: 'no-store', signal: ctrl.signal });
+        return Math.round((performance.now() - t0) * 100) / 100;
+    } catch (e) {
+        return -1;
+    } finally { clearTimeout(timer); }
+}
+
+$('scan_form').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('error').classList.add('hidden');
+    let target = $('url').value.trim();
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) target = 'https://' + target;
+
+    let u;
+    try { u = new URL(target); } catch { return showError('Domain tidak valid. Silakan masukkan URL yang benar.'); }
+    if (!['http:', 'https:'].includes(u.protocol)) return showError('Hanya URL http:// atau https:// yang diizinkan.');
+    const domain = u.hostname;
+    if (!domain) return showError('Domain tidak valid. Silakan masukkan URL yang benar.');
+
+    const btn = $('scan_btn'); btn.disabled = true; btn.textContent = 'Memindai…';
+    try {
+        let ip;
+        try { ip = await resolve(domain); } catch { return showError('Gagal menghubungi layanan DNS. Periksa koneksi internet.'); }
+        if (!ip) return showError('Domain tidak dapat di-resolve (DNS gagal).');
+        if (isPrivate(ip)) return showError('Alamat IP private/reserved tidak diizinkan untuk dipindai.');
+
+        // Sekali pemanasan (DNS/TLS), lalu ukur
+        await measure(u.origin + '/');
+        const latency = await measure(u.origin + '/');
+
+        // --- Logika "AI" rule-based (sama seperti versi PHP) ---
+        let aiScore = 100;
+        let networkQuality = 'Excellent';
+        let predictedHardware = 'Standard Cloud Instance (2 vCPU, 4GB RAM)';
+        const cdn = CLOUDFLARE.some(c => inRange(ip, c));
+        const serverSoftware = cdn ? 'Cloudflare (terdeteksi dari IP)' : 'Unknown / Hidden (tidak bisa dibaca browser)';
+
+        if (latency > 300 || latency === -1) { aiScore -= 40; networkQuality = 'Poor / High Congestion'; }
+        else if (latency > 150) { aiScore -= 20; networkQuality = 'Moderate / Average'; }
+
+        if (cdn) predictedHardware = 'Edge CDN Network (Distributed Proxy)';
+        else if (latency === -1) { aiScore = Math.min(aiScore, 30); predictedHardware = 'Server Down / Restricted Access'; }
+        else if (latency < 50) predictedHardware = 'High-Performance Dedicated Server (SSD, Optimized RAM)';
+
+        $('r_domain').textContent = domain;
+        $('r_ip').textContent = ip;
+        $('r_status').textContent = latency === -1 ? 'Tidak merespons' : 'Online';
+        $('r_latency').textContent = latency === -1 ? 'Timeout' : latency + ' ms';
+        $('r_quality').textContent = networkQuality;
+        $('r_score').textContent = aiScore + ' / 100';
+        $('r_server').textContent = serverSoftware;
+        $('r_hw').textContent = predictedHardware;
+        $('result').classList.remove('hidden');
+    } finally {
+        btn.disabled = false; btn.textContent = 'Scan Target';
+    }
+});
+</script>
+</body>
+</html>
